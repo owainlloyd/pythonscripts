@@ -1,0 +1,75 @@
+import time
+from pathlib import Path
+from watchdog.observers import Observer
+from watchdog.events import FileSystemEventHandler
+from pypdf import PdfReader, PdfWriter
+
+# Windows paths for your setup
+INCOMING = Path(r'Z:\Merge')
+PROCESSED = Path(r'Z:\Merge\processed')
+PAPERLESS = Path(r'Z:\Import')
+
+# Make sure folders exist
+INCOMING.mkdir(parents=True, exist_ok=True)
+PROCESSED.mkdir(parents=True, exist_ok=True)
+PAPERLESS.mkdir(parents=True, exist_ok=True)
+
+# Queue to keep track of incoming files
+pending_files = []
+
+def merge_odd_even(odd_pdf, even_pdf, output_pdf):
+    odd_reader = PdfReader(odd_pdf)
+    even_reader = PdfReader(even_pdf)
+
+    odd_pages = odd_reader.pages
+    even_pages = list(reversed(even_reader.pages))
+
+    writer = PdfWriter()
+    for i in range(max(len(odd_pages), len(even_pages))):
+        if i < len(odd_pages):
+            writer.add_page(odd_pages[i])
+        if i < len(even_pages):
+            writer.add_page(even_pages[i])
+
+    with open(output_pdf, "wb") as f:
+        writer.write(f)
+
+class Handler(FileSystemEventHandler):
+    def on_created(self, event):
+        if not event.src_path.endswith(".pdf"):
+            return
+
+        time.sleep(2)  # allow file to finish writing
+
+        file_path = Path(event.src_path)
+        pending_files.append(file_path)
+
+        # Only merge when we have at least 2 PDFs
+        while len(pending_files) >= 2:
+            odd_file = pending_files.pop(0)
+            even_file = pending_files.pop(0)
+
+            # Output file name based on timestamp
+            timestamp = int(time.time())
+            output_file = PAPERLESS / f"merged_{timestamp}.pdf"
+
+            merge_odd_even(odd_file, even_file, output_file)
+
+            # Move originals to processed folder
+            odd_file.rename(PROCESSED / odd_file.name)
+            even_file.rename(PROCESSED / even_file.name)
+
+            print(f"[✓] Merged {odd_file.name} + {even_file.name} → {output_file.name}")
+
+observer = Observer()
+observer.schedule(Handler(), str(INCOMING), recursive=False)
+observer.start()
+
+print("📄 PDF watcher running (auto odd/even)...")
+try:
+    while True:
+        time.sleep(1)
+except KeyboardInterrupt:
+    observer.stop()
+
+observer.join()
